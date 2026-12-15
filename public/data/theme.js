@@ -89,7 +89,7 @@ export const COMPANIES = [
 export const COMPANY_MAP = Object.fromEntries(COMPANIES.map((c) => [c.id, c]));
 
 /**
- * Classic Acquire share pricing table.
+ * Classic hotel acquisition share pricing table.
  * Tier 1 starts at $200 (size 2), Tier 2 at $300, Tier 3 at $400.
  * Each step up in size bracket adds $100.
  */
@@ -119,7 +119,7 @@ export const REGULATORY_CAPTURE_HEADLINES = [
   'POLICY ALERT: Draft AI Bill accidentally copy-pastes {company} marketing deck into Section 4(b).',
   'CAPITOL BRIEF: {company} pledges "responsible pause" for everyone with fewer than 100,000 H100s.',
   'MONOPOLY WATCH: Antitrust probe into {company} paused after regulators offered Advisory Equity.',
-  'SAFETY UPDATE: {company} achieves Regulatory Capture — hostile acqui-hires now legally classified as "National Security Risks."',
+  'SAFETY UPDATE: {company} achieves Regulatory Capture — hostile acquisitions now legally classified as "National Security Risks."',
   'FUD DISPATCH: {company} funds 14 think tanks warning garage hackers might accidentally build Skynet.',
   'SEC FILING: {company} rebrands moat as "Alignment Infrastructure" — permanently immune to mergers.',
   'DC INSIDER: {company} hires former regulator as Chief Ethics Evangelist; competitor APIs mysteriously throttled.',
@@ -155,8 +155,8 @@ export const PITCH_DECK_SLIDES = [
     subtitle: 'Everyone starts with $6,000 in dry powder and 6 compute tiles.',
     bullets: [
       'Your goal: finish with the highest Net Worth (Cash + Liquidated Equity) before the bubble pops.',
-      'Build startups on the 12x9 compute grid, manipulate valuations, and exit on acqui-hires.',
-      'Based on the classic rules of Acquire — re-skinned for Silicon Valley.',
+      'Build startups on the 12x9 compute grid, manipulate valuations, and exit on acquisitions.',
+      'Inspired by classic hotel acquisition games — re-skinned for Silicon Valley.',
     ],
   },
   {
@@ -173,9 +173,9 @@ export const PITCH_DECK_SLIDES = [
   },
   {
     slide: '03 / 06',
-    kicker: 'ACQUI-HIRES',
+    kicker: 'ACQUISITIONS',
     title: 'Mergers Pay Majority & Minority Bonuses',
-    subtitle: 'Connecting 2+ active companies triggers an instant Acqui-Hire.',
+    subtitle: 'Connecting 2+ active companies triggers an instant Acquisition.',
     bullets: [
       'The larger company absorbs the smaller one(s). If tied in size, the merger triggerer picks the survivor.',
       'Before stock settles, defunct shareholders receive cash bonuses based on pre-merger valuation:',

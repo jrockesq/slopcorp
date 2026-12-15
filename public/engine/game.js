@@ -1,5 +1,5 @@
 /**
- * SLOPCORP Pure Acquire Game Engine
+ * SLOPCORP Pure Acquisition Game Engine
  * 100% pure JavaScript ES module — ZERO DOM, window, or browser dependencies.
  * Designed to run identically in the browser client and inside a Cloudflare Durable Object.
  */
@@ -185,7 +185,7 @@ export function createGame({ players, seed } = {}) {
     lastEvents: [],
   };
 
-  // Seed board with 1 initial tile per player (matching classic Acquire seeding).
+  // Seed board with 1 initial tile per player (matching classic hotel acquisition seeding).
   for (let i = 0; i < state.players.length; i++) {
     const seedTile = state.drawPile.pop();
     state.board[seedTile] = 'UNMERGED';
@@ -354,7 +354,7 @@ export function classifyTile(state, id) {
 }
 
 /**
- * Calculate classic Acquire shareholder bonuses for a company.
+ * Calculate classic shareholder bonuses for a company.
  * - 2-4 players: Majority (10x), Minority (5x).
  * - 5-6 players: Majority (10x), Minority (5x), 3rd-place Advisory (2.5x rounded up to $100).
  * Ties split combined pools for the occupied ranks rounded up to nearest $100.
@@ -688,7 +688,7 @@ function beginMergerWithSurvivor(state, survivorId) {
   m.defunctRemaining = m.involvedCompanies.filter((id) => id !== survivorId);
   pushLog(
     state,
-    `${COMPANY_MAP[survivorId].name} wins acqui-hire survival over ${m.defunctRemaining.map((id) => COMPANY_MAP[id].name).join(', ')}.`,
+    `${COMPANY_MAP[survivorId].name} wins acquisition survival over ${m.defunctRemaining.map((id) => COMPANY_MAP[id].name).join(', ')}.`,
     'merger'
   );
   advanceMergerDefunct(state);
@@ -703,7 +703,7 @@ function advanceMergerDefunct(state) {
     const survivorName = COMPANY_MAP[m.survivorId].name;
     pushLog(
       state,
-      `Acqui-hire complete: ${survivorName} now controls ${state.companies[m.survivorId].size} nodes.`,
+      `Acquisition complete: ${survivorName} now controls ${state.companies[m.survivorId].size} nodes.`,
       'merger'
     );
     emitEvent(state, 'MERGER_COMPLETE', { survivorId: m.survivorId });
@@ -900,7 +900,7 @@ export function buyStock(state, playerIndex, companyId, qty = 1) {
 
 /**
  * Determine whether End Game (IPO / Bubble Pop) can legally be declared right now.
- * Classic Acquire rules: at least one active company has 41+ tiles, OR all active companies have 11+ tiles.
+ * Classic end-game rules: at least one active company has 41+ tiles, OR all active companies have 11+ tiles.
  */
 export function canDeclareEndGame(state) {
   const active = getActiveCompanies(state);

@@ -757,6 +757,35 @@ body {
   font-weight: 700;
 }
 
+.matrix-table th.col-you {
+  background: rgba(16, 185, 129, 0.14);
+  border-left: 1px solid rgba(52, 211, 153, 0.45);
+  border-right: 1px solid rgba(52, 211, 153, 0.45);
+}
+
+.you-col-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(16, 185, 129, 0.25);
+  border: 1px solid rgba(52, 211, 153, 0.7);
+  color: #34d399;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.matrix-table td.col-you {
+  background: rgba(16, 185, 129, 0.07);
+  border-left: 1px solid rgba(52, 211, 153, 0.35);
+  border-right: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.matrix-table td.col-you.you-holding {
+  color: #6ee7b7;
+  font-weight: 800;
+  background: rgba(16, 185, 129, 0.15);
+}
+
 .btn-buy-inline {
   padding: 2px 7px;
   font-family: var(--font-mono);
@@ -1292,8 +1321,14 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 3px 0;
+  padding: 4px 6px;
+  border-radius: 5px;
   font-size: 12px;
+}
+
+.bonus-row.is-you {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.4);
 }
 
 .bonus-amt {
@@ -1313,6 +1348,10 @@ body {
 .disposition-title {
   font-weight: 700;
   font-size: 13px;
+}
+
+.disposition-title.has-position {
+  color: #6ee7b7;
 }
 
 .disposition-presets {

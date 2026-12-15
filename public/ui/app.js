@@ -43,7 +43,7 @@ const SOLO_BOT_QUIPS = [
   'Calling Congress now to demand compute licensing.',
   '100% gross margin if you ignore inference costs.',
   'We pivoted to agents 4 minutes ago.',
-  'Acqui-hire or bust.',
+  'Buyout or bust.',
 ];
 
 let mode = 'solo'; // 'solo' | 'mp'
@@ -229,7 +229,7 @@ function getPreviewBadgeInfo(tid) {
   }
   if (cls.type === 'MERGE') {
     const names = cls.companies.map((id) => COMPANY_MAP[id].abbr).join('+');
-    return { label: `MERGES ${names}`, kind: 'merge', desc: `${tid}: Acqui-Hire Merger (${names})` };
+    return { label: `MERGES ${names}`, kind: 'merge', desc: `${tid}: Acquisition Merger (${names})` };
   }
   if (cls.type === 'DEAD') return { label: 'DEAD (11+)', kind: 'dead', desc: `${tid}: Dead Tile — Click to Discard & Replace` };
   return { label: 'BLOCKED', kind: 'blocked', desc: `${tid}: All 7 Companies Active (Temporarily Unplayable)` };
@@ -492,6 +492,14 @@ function connectToRoom(code, displayName) {
         }
         renderChat();
       }
+      return;
+    }
+
+    if (msg.type === 'SESSION_MOVED') {
+      mp.intentionalClose = true;
+      sound.error();
+      setMpStatus(msg.message || 'Your seat was opened on another device.', true);
+      openNewGameModal('mp');
       return;
     }
 
@@ -772,7 +780,10 @@ function renderMarketMatrix() {
 
   const playerHeaders = gameState.players
     .map((p, idx) => {
-      const label = idx === myIdx ? 'YOU' : p.name.slice(0, 3).toUpperCase();
+      if (idx === myIdx) {
+        return `<th class="col-you" title="${escapeHtml(p.name)}"><span class="you-col-pill">YOU</span></th>`;
+      }
+      const label = p.name.slice(0, 3).toUpperCase();
       return `<th title="${escapeHtml(p.name)}">${escapeHtml(label)}</th>`;
     })
     .join('');
@@ -783,9 +794,13 @@ function renderMarketMatrix() {
     const maxHolding = Math.max(0, ...gameState.players.map((p) => p.shares[comp.id] || 0));
 
     const playerCells = gameState.players
-      .map((p) => {
+      .map((p, idx) => {
         const count = p.shares[comp.id] || 0;
         const isLeader = count > 0 && count === maxHolding;
+        if (idx === myIdx) {
+          const cls = ['mono', 'col-you', count > 0 ? 'you-holding' : 'muted'];
+          return `<td class="${cls.join(' ')}">${count}</td>`;
+        }
         return `<td class="mono ${isLeader ? 'share-leader' : 'muted'}">${count}</td>`;
       })
       .join('');
@@ -963,7 +978,7 @@ function renderModals() {
       el.pickerKicker.textContent = 'MERGER TIE-BREAKER';
       el.pickerTitle.textContent = 'Select Surviving Giant';
       el.pickerSubtitle.textContent =
-        'Multiple companies are tied for largest cluster. Pick which company survives the acqui-hire.';
+        'Multiple companies are tied for largest cluster. Pick which company survives the acquisition.';
       candidates = gameState.merger.survivorCandidates;
     } else {
       el.pickerKicker.textContent = 'DEFUNCT ORDER';
@@ -1023,7 +1038,7 @@ function renderModals() {
           ? awards
               .map(
                 (a) => `
-          <div class="bonus-row">
+          <div class="bonus-row ${a.playerIndex === myIdx ? 'is-you' : ''}">
             <span><strong>${escapeHtml(a.name)}</strong> (${a.shares} sh — ${escapeHtml(a.rankLabel)})</span>
             <span class="bonus-amt">+${formatMoney(a.amount)}</span>
           </div>
@@ -1035,6 +1050,7 @@ function renderModals() {
     `;
 
     el.mergerPlayerPrompt.textContent = `Your ${defunctComp.name} Position: ${owned} share${owned === 1 ? '' : 's'}`;
+    el.mergerPlayerPrompt.classList.toggle('has-position', owned > 0);
     el.sellUnitPrice.textContent = `@ ${formatMoney(m.currentDefunct.sharePrice)}`;
     el.tradeSurvivorLbl.textContent = `-> ${survivorComp.abbr} (${gameState.companies[survivorComp.id].bankShares} bank)`;
     updateMergerStepperDisplay();

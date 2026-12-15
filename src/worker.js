@@ -289,32 +289,46 @@ export class GameRoom {
 
   async _handleJoin(ws, meta, msg) {
     const requestedId = msg.playerId ? String(msg.playerId) : null;
-    const requestedName = sanitizeName(msg.name);
+    const rawName = String(msg.name || '').trim();
+    const requestedName = sanitizeName(rawName);
 
+    // Primary fast path: match existing human seat by persisted playerId
     let seat = requestedId
       ? this.room.seats.find((s) => s.id === requestedId && !s.isBot)
       : null;
 
+    // Cross-device fallback: reclaim existing human seat matching display name (case-insensitive)
+    if (!seat && rawName) {
+      const targetLower = requestedName.toLowerCase();
+      seat = this.room.seats.find(
+        (s) => !s.isBot && s.name.trim().toLowerCase() === targetLower
+      );
+    }
+
     if (seat) {
-      // Instant reconnect: close any stale WebSocket for this playerId
+      // Reclaim seat: notify & close any stale/other WebSocket attached to this seat
       for (const [otherWs, otherMeta] of this.sessions.entries()) {
         if (otherWs !== ws && otherMeta.playerId === seat.id) {
           otherMeta.playerId = null;
+          this._send(otherWs, {
+            type: 'SESSION_MOVED',
+            message: 'Your seat was opened on another device.',
+          });
           try {
-            otherWs.close(1000, 'Replaced by reconnect');
+            otherWs.close(4001, 'Session moved to another device');
           } catch {
             // ignore
           }
         }
       }
-      if (msg.name && this.room.status === 'LOBBY') {
+      if (rawName && this.room.status === 'LOBBY') {
         seat.name = requestedName;
       }
     } else {
       if (this.room.status !== 'LOBBY') {
         this._send(ws, {
           type: 'ERROR',
-          message: 'Round already in progress. Ask host for a rematch or check your room code.',
+          message: 'Round already in progress. Enter your exact seat name to reclaim your seat, or ask the host for a rematch.',
         });
         return;
       }
