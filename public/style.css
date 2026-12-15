@@ -60,14 +60,25 @@ body {
 /* Topbar */
 .topbar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 6px 12px;
+  padding: 6px 10px;
   flex-shrink: 0;
+}
+
+.topbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
 }
 
 .topbar-brand {
@@ -75,6 +86,7 @@ body {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .brand-dot {
@@ -101,18 +113,20 @@ body {
 
 .player-strip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  width: 100%;
   min-width: 0;
+  padding-top: 5px;
+  border-top: 1px solid rgba(30, 41, 59, 0.75);
 }
 
 .player-chip {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 9px;
+  gap: 7px;
+  padding: 3px 8px;
   border-radius: 7px;
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid var(--border);
@@ -360,15 +374,20 @@ body {
 /* 12x9 Board Grid */
 .board-grid {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 100%;
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   grid-template-rows: repeat(9, minmax(0, 1fr));
-  gap: 4px;
+  gap: 3px;
 }
 
 .board-cell {
   position: relative;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
   border-radius: 5px;
   border: 1px solid #1a2438;
   background: #0d1322;
@@ -377,7 +396,7 @@ body {
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: clamp(10px, 1.1vw, 13px);
   font-weight: 600;
   color: #475569;
   user-select: none;
@@ -501,8 +520,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 155px;
-  max-width: 210px;
+  min-width: 0;
+  flex: 0 1 165px;
+  max-width: 190px;
 }
 
 .hand-label {
@@ -523,11 +543,11 @@ body {
 }
 
 .hand-rack {
-  display: flex;
-  align-items: center;
-  gap: 7px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
   flex: 1;
-  justify-content: center;
+  min-width: 0;
 }
 
 .tile-btn {
@@ -536,9 +556,10 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-width: 68px;
-  height: 46px;
-  padding: 4px 8px;
+  min-width: 0;
+  width: 100%;
+  height: 44px;
+  padding: 4px 4px;
   border-radius: 7px;
   background: #162033;
   border: 1px solid #334155;
@@ -590,6 +611,10 @@ body {
   letter-spacing: 0.04em;
   margin-top: 2px;
   color: #94a3b8;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tile-btn.is-dead .tile-tag {
@@ -1175,7 +1200,19 @@ body {
   padding-top: 8px;
 }
 
-/* Mobile Responsive Layout */
+/* Medium Desktop & Mobile Responsive Layout */
+@media (max-width: 1200px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1.3fr) minmax(320px, 1fr);
+  }
+}
+
+@media (max-width: 1100px) {
+  .brand-sub {
+    display: none;
+  }
+}
+
 @media (max-width: 980px) {
   html,
   body {
@@ -1192,17 +1229,16 @@ body {
   }
 
   .topbar {
-    flex-wrap: wrap;
     padding: 8px 10px;
     max-width: 100%;
   }
 
-  .brand-sub {
-    display: none;
+  .topbar-row {
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .player-strip {
-    order: 3;
     width: 100%;
     max-width: 100%;
   }

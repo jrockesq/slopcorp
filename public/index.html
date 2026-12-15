@@ -13,23 +13,25 @@
   <div id="app" class="app-shell">
     <!-- Top Bloomberg-meets-VC Header -->
     <header class="topbar">
-      <div class="topbar-brand">
-        <span class="brand-dot"></span>
-        <div class="brand-text">
-          <span class="brand-title">SLOPCORP</span>
-          <span class="brand-sub">// THE AI CONSOLIDATION GAME</span>
+      <div class="topbar-row">
+        <div class="topbar-brand">
+          <span class="brand-dot"></span>
+          <div class="brand-text">
+            <span class="brand-title">SLOPCORP</span>
+            <span class="brand-sub">// THE AI CONSOLIDATION GAME</span>
+          </div>
+        </div>
+
+        <div class="topbar-controls">
+          <button id="btn-ipo" class="btn btn-ipo hidden" title="Declare End Game (IPO)">DECLARE IPO</button>
+          <button id="btn-speed" class="btn btn-ghost" title="Toggle Bot Turn Speed">Speed: Normal</button>
+          <button id="btn-mute" class="btn btn-ghost" title="Toggle Sound Effects">SFX: ON</button>
+          <button id="btn-pitch" class="btn btn-ghost">How to Play</button>
+          <button id="btn-new-game" class="btn btn-primary">New Game</button>
         </div>
       </div>
 
       <div id="player-strip" class="player-strip" aria-label="Cap Table Players"></div>
-
-      <div class="topbar-controls">
-        <button id="btn-ipo" class="btn btn-ipo hidden" title="Declare End Game (IPO)">DECLARE IPO</button>
-        <button id="btn-speed" class="btn btn-ghost" title="Toggle Bot Turn Speed">Speed: Normal</button>
-        <button id="btn-mute" class="btn btn-ghost" title="Toggle Sound Effects">SFX: ON</button>
-        <button id="btn-pitch" class="btn btn-ghost">How to Play</button>
-        <button id="btn-new-game" class="btn btn-primary">New Game</button>
-      </div>
     </header>
 
     <!-- Main Zero-Scroll Desktop Workspace -->
