@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { getSharePrice } from '../public/data/theme.js';
 import {
   PHASES,
+  ROWS,
   calculateMergerBonuses,
+  canDeclareEndGame,
   classifyTile,
   clearEvents,
   createGame,
+  declareEndGame,
   discardDeadTile,
   placeTile,
   recomputeCompanyStates,
@@ -254,6 +257,134 @@ function testFullBotSimulations() {
   }
 }
 
+function fillTiles(board, companyId, count) {
+  let placed = 0;
+  for (let r = 0; r < ROWS.length && placed < count; r++) {
+    for (let c = 1; c <= 12 && placed < count; c++) {
+      const id = `${c}${ROWS[r]}`;
+      if (!board[id]) {
+        board[id] = companyId;
+        placed++;
+      }
+    }
+  }
+}
+
+function testEndGameTriggers() {
+  const state = createGame({ players: makePlayers(4), seed: 301 });
+
+  // 0 active companies -> cannot declare end game
+  state.board = {};
+  recomputeCompanyStates(state);
+  assert.equal(canDeclareEndGame(state), false);
+  assert.throws(() => declareEndGame(state, 0), /not yet met/i);
+
+  // Trigger A: 40 tiles + an unsafe 3-tile chain -> still false
+  fillTiles(state.board, 'closedai', 40);
+  fillTiles(state.board, 'promptly', 3);
+  recomputeCompanyStates(state);
+  assert.equal(state.companies.closedai.size, 40);
+  assert.equal(state.companies.promptly.size, 3);
+  assert.equal(canDeclareEndGame(state), false);
+  assert.throws(() => declareEndGame(state, 0), /not yet met/i);
+
+  // Add 41st tile to closedai -> true even though promptly is < 11
+  fillTiles(state.board, 'closedai', 1);
+  recomputeCompanyStates(state);
+  assert.equal(state.companies.closedai.size, 41);
+  assert.equal(canDeclareEndGame(state), true);
+
+  // Trigger B: All active chains 11+ (Regulatory Capture)
+  state.board = {};
+  fillTiles(state.board, 'closedai', 11);
+  fillTiles(state.board, 'misanthropic', 10);
+  recomputeCompanyStates(state);
+  assert.equal(canDeclareEndGame(state), false, '10-tile chain prevents end game');
+
+  fillTiles(state.board, 'misanthropic', 1);
+  recomputeCompanyStates(state);
+  assert.equal(state.companies.misanthropic.size, 11);
+  assert.equal(canDeclareEndGame(state), true, 'All active chains >= 11 allows end game');
+
+  // Founding a small unsafe 3rd chain disables end game again
+  fillTiles(state.board, 'promptly', 2);
+  recomputeCompanyStates(state);
+  assert.equal(canDeclareEndGame(state), false, 'Unsafe 2-tile chain disables end game');
+}
+
+function testEndGameScoringAndVictory() {
+  // 4-player final scoring & liquidation
+  const state4 = createGame({ players: makePlayers(4), seed: 401 });
+  state4.board = {};
+  fillTiles(state4.board, 'closedai', 11); // $900/sh (Maj $9000, Min $4500, NO 3rd bonus)
+  fillTiles(state4.board, 'promptly', 12); // $700/sh (Maj $7000, Min $3500, NO 3rd bonus)
+  recomputeCompanyStates(state4);
+  assert.equal(getSharePrice('closedai', 11), 900);
+  assert.equal(getSharePrice('promptly', 12), 700);
+  assert.equal(canDeclareEndGame(state4), true);
+
+  for (const p of state4.players) p.cash = 1000;
+  state4.players[0].shares.closedai = 5;
+  state4.players[1].shares.closedai = 3;
+  state4.players[2].shares.closedai = 1; // 3rd place at 4P -> $0 bonus
+
+  state4.players[0].shares.promptly = 1;
+  state4.players[1].shares.promptly = 4;
+  state4.players[2].shares.promptly = 2;
+
+  // Inactive company shares must liquidate for $0
+  state4.players[3].shares.vibecode = 5;
+
+  clearEvents(state4);
+  declareEndGame(state4, 0);
+
+  assert.equal(state4.phase, PHASES.GAME_OVER);
+  assert.ok(state4.lastEvents.some((e) => e.type === 'GAME_OVER'));
+
+  assert.equal(state4.players[0].cash, 1000 + 9000 + 4500 + 700); // 15,200
+  assert.equal(state4.players[1].cash, 1000 + 4500 + 2700 + 7000 + 2800); // 18,000
+  assert.equal(state4.players[2].cash, 1000 + 900 + 3500 + 1400); // 6,800
+  assert.equal(state4.players[3].cash, 1000); // inactive vibecode = $0
+
+  for (const p of state4.players) {
+    assert.equal(p.shares.closedai, 0);
+    assert.equal(p.shares.promptly, 0);
+  }
+  assert.equal(state4.players[3].shares.vibecode, 5); // untouched inactive shares
+
+  assert.deepEqual(
+    state4.finalResults.standings.map((s) => [s.playerIndex, s.finalCash]),
+    [
+      [1, 18000],
+      [0, 15200],
+      [2, 6800],
+      [3, 1000],
+    ]
+  );
+
+  // 6-player final scoring with 3rd-place Advisory Bonus
+  const state6 = createGame({ players: makePlayers(6), seed: 601 });
+  state6.board = {};
+  fillTiles(state6.board, 'wrapperlabs', 11); // $800/sh (Maj $8000, Min $4000, Adv $2000)
+  recomputeCompanyStates(state6);
+  assert.equal(getSharePrice('wrapperlabs', 11), 800);
+
+  for (const p of state6.players) p.cash = 1000;
+  state6.players[0].shares.wrapperlabs = 6;
+  state6.players[1].shares.wrapperlabs = 4;
+  state6.players[2].shares.wrapperlabs = 2;
+  state6.players[3].shares.slopgen = 4; // inactive -> $0
+
+  declareEndGame(state6, 0);
+  assert.equal(state6.phase, PHASES.GAME_OVER);
+  assert.equal(state6.players[0].cash, 1000 + 8000 + 4800); // 13,800
+  assert.equal(state6.players[1].cash, 1000 + 4000 + 3200); // 8,200
+  assert.equal(state6.players[2].cash, 1000 + 2000 + 1600); // 4,600 (includes $2,000 Advisory)
+  assert.equal(state6.players[3].cash, 1000);
+  assert.equal(state6.finalResults.standings[0].playerIndex, 0);
+  assert.equal(state6.finalResults.standings[0].finalCash, 13800);
+}
+
 testFourPlayerBonusMath();
 console.log('PASS: 4-player merger payout math & ties');
 
@@ -265,6 +396,12 @@ console.log('PASS: Regulatory Capture (11+ tiles) & Dead tile discard/replace');
 
 testMergerStockDisposition();
 console.log('PASS: Merger 2:1 trade, sell, hold & cluster absorption');
+
+testEndGameTriggers();
+console.log('PASS: Endgame triggers (41+ tiles & all active chains 11+)');
+
+testEndGameScoringAndVictory();
+console.log('PASS: Endgame final scoring, liquidation & 4P/6P victory standings');
 
 testFullBotSimulations();
 console.log('PASS: 15 full bot-vs-bot games (10x 4P + 5x 6P) completed cleanly');
