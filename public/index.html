@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SLOPCORP // THE AI CONSOLIDATION GAME</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Bloomberg-meets-VC Header -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-dot"></span>
+        <div class="brand-text">
+          <span class="brand-title">SLOPCORP</span>
+          <span class="brand-sub">// THE AI CONSOLIDATION GAME</span>
+        </div>
+      </div>
+
+      <div id="player-strip" class="player-strip" aria-label="Cap Table Players"></div>
+
+      <div class="topbar-controls">
+        <button id="btn-ipo" class="btn btn-ipo hidden" title="Declare End Game (IPO)">DECLARE IPO</button>
+        <button id="btn-speed" class="btn btn-ghost" title="Toggle Bot Turn Speed">Speed: Normal</button>
+        <button id="btn-mute" class="btn btn-ghost" title="Toggle Sound Effects">SFX: ON</button>
+        <button id="btn-pitch" class="btn btn-ghost">How to Play</button>
+        <button id="btn-new-game" class="btn btn-primary">New Game</button>
+      </div>
+    </header>
+
+    <!-- Main Zero-Scroll Desktop Workspace -->
+    <main class="workspace">
+      <!-- Left Column: Compute Grid + Hand Rack -->
+      <section class="board-column">
+        <div class="board-status-bar">
+          <div class="status-left">
+            <span id="turn-badge" class="pill pill-turn">TURN 1</span>
+            <span id="phase-prompt" class="phase-prompt">Loading terminal...</span>
+          </div>
+          <div class="status-right">
+            <span id="deck-counter" class="mono muted">DECK: 108</span>
+          </div>
+        </div>
+
+        <div class="board-frame">
+          <!-- Dismissible Breaking News Regulatory Capture Banner -->
+          <div id="capture-banner" class="capture-banner hidden" role="status">
+            <span class="capture-tag">REGULATORY CAPTURE</span>
+            <span id="capture-headline" class="capture-headline"></span>
+            <button id="btn-close-banner" class="capture-close" aria-label="Dismiss headline">&times;</button>
+          </div>
+
+          <div id="board-grid" class="board-grid" aria-label="12 by 9 Compute Cluster Grid"></div>
+        </div>
+
+        <!-- Bottom 6-Tile Hand Rack -->
+        <div class="hand-bar">
+          <div class="hand-meta">
+            <span class="hand-label">YOUR COMPUTE NODES</span>
+            <span id="preview-readout" class="preview-readout">Hover a tile to inspect market impact</span>
+          </div>
+          <div id="hand-rack" class="hand-rack"></div>
+          <div class="hand-actions">
+            <button id="btn-skip-tile" class="btn btn-warn hidden">Skip Blocked Turn</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Market & Shareholder Matrix + Actions + Ticker Log -->
+      <aside class="market-column">
+        <div class="panel market-panel">
+          <div class="panel-header">
+            <span>MARKET &amp; CAP TABLE MATRIX</span>
+            <span id="buy-counter" class="mono buy-counter">BUY: 0 / 3</span>
+          </div>
+          <div id="market-matrix" class="market-matrix"></div>
+          <div class="turn-action-bar">
+            <div id="action-hint" class="action-hint">Select a tile to place.</div>
+            <button id="btn-end-turn" class="btn btn-accent" disabled>End Turn</button>
+          </div>
+        </div>
+
+        <div class="panel log-panel">
+          <div class="panel-header">
+            <span>LIVE TERMINAL WIRE</span>
+            <span class="mono muted">M&amp;A FEED</span>
+          </div>
+          <div id="ticker-log" class="ticker-log"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Company Picker Modal (Founding / Merger Tie-Break) -->
+  <div id="modal-picker" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-picker">
+      <div class="modal-header">
+        <div>
+          <div id="picker-kicker" class="modal-kicker">INCORPORATION</div>
+          <h2 id="picker-title" class="modal-title">Select AI Startup</h2>
+        </div>
+      </div>
+      <p id="picker-subtitle" class="modal-subtitle"></p>
+      <div id="picker-options" class="picker-grid"></div>
+    </div>
+  </div>
+
+  <!-- One-Screen Merger Drawer / Modal -->
+  <div id="modal-merger" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-merger">
+      <div class="modal-header">
+        <div>
+          <div class="modal-kicker">ACQUI-HIRE SETTLEMENT</div>
+          <h2 id="merger-title" class="modal-title">Merger Resolution</h2>
+        </div>
+        <div id="merger-price-pill" class="pill mono"></div>
+      </div>
+
+      <div id="merger-bonuses" class="merger-bonuses"></div>
+
+      <div class="merger-disposition">
+        <div class="disposition-header">
+          <span id="merger-player-prompt" class="disposition-title">Your Shares</span>
+          <div class="disposition-presets">
+            <button id="preset-sell-all" class="btn btn-xs btn-ghost">Sell All</button>
+            <button id="preset-max-trade" class="btn btn-xs btn-ghost">Max 2:1 Trade</button>
+            <button id="preset-hold-all" class="btn btn-xs btn-ghost">Hold All</button>
+          </div>
+        </div>
+
+        <div class="stepper-grid">
+          <div class="stepper-box">
+            <span class="stepper-label">SELL <small id="sell-unit-price"></small></span>
+            <div class="stepper-controls">
+              <button class="btn-step" data-action="sell" data-delta="-1">-</button>
+              <span id="val-sell" class="mono stepper-val">0</span>
+              <button class="btn-step" data-action="sell" data-delta="1">+</button>
+            </div>
+          </div>
+
+          <div class="stepper-box">
+            <span class="stepper-label">TRADE (2:1) <small id="trade-survivor-lbl"></small></span>
+            <div class="stepper-controls">
+              <button class="btn-step" data-action="trade" data-delta="-2">-2</button>
+              <span id="val-trade" class="mono stepper-val">0</span>
+              <button class="btn-step" data-action="trade" data-delta="2">+2</button>
+            </div>
+          </div>
+
+          <div class="stepper-box">
+            <span class="stepper-label">HOLD <small>Keep equity</small></span>
+            <div class="stepper-controls">
+              <span id="val-hold" class="mono stepper-val">0</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="merger-preview-bar">
+          <span id="merger-cash-preview" class="mono">Cash: +$0</span>
+          <span id="merger-share-preview" class="mono">Survivor: +0 sh</span>
+          <button id="btn-confirm-merger" class="btn btn-primary">Confirm Allocation</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Seed Round Pitch Deck Tutorial Modal -->
+  <div id="modal-pitch" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-pitch">
+      <div class="modal-header">
+        <div>
+          <div id="pitch-kicker" class="modal-kicker">SEED ROUND PITCH DECK</div>
+          <h2 id="pitch-title" class="modal-title"></h2>
+        </div>
+        <span id="pitch-slide-num" class="pill mono">01 / 06</span>
+      </div>
+      <p id="pitch-subtitle" class="pitch-subtitle"></p>
+      <ul id="pitch-bullets" class="pitch-bullets"></ul>
+      <div class="pitch-footer">
+        <button id="btn-pitch-skip" class="btn btn-ghost">Skip to Burn Rate</button>
+        <div class="pitch-nav">
+          <div id="pitch-dots" class="pitch-dots"></div>
+          <button id="btn-pitch-prev" class="btn btn-ghost">&larr; Prev</button>
+          <button id="btn-pitch-next" class="btn btn-primary">Next &rarr;</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- New Game Configuration Modal -->
+  <div id="modal-new-game" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-new-game">
+      <div class="modal-header">
+        <div>
+          <div class="modal-kicker">TERM SHEET SETUP</div>
+          <h2 class="modal-title">Configure New Round</h2>
+        </div>
+        <button id="btn-close-new-game" class="btn btn-xs btn-ghost">&times;</button>
+      </div>
+      <div class="new-game-body">
+        <div class="form-row">
+          <label for="ng-player-name">Your Founder Name</label>
+          <input id="ng-player-name" type="text" maxlength="16" value="You (VC)" />
+        </div>
+        <div class="form-row">
+          <label for="ng-player-count">Total Players (2–6)</label>
+          <select id="ng-player-count">
+            <option value="2">2 Players (1v1)</option>
+            <option value="3">3 Players</option>
+            <option value="4" selected>4 Players (Standard)</option>
+            <option value="5">5 Players (+Advisory Bonus)</option>
+            <option value="6">6 Players (+Advisory Bonus)</option>
+          </select>
+        </div>
+        <div id="ng-bots-list" class="bots-config-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-start-round" class="btn btn-primary">Launch Round</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over / IPO Modal -->
+  <div id="modal-gameover" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-gameover">
+      <div class="modal-header">
+        <div>
+          <div class="modal-kicker">BUBBLE POPPED // FINAL CAP TABLE</div>
+          <h2 id="gameover-title" class="modal-title">IPO Complete</h2>
+        </div>
+      </div>
+      <div id="gameover-standings" class="gameover-standings"></div>
+      <div id="gameover-payouts" class="gameover-payouts"></div>
+      <div class="modal-footer">
+        <button id="btn-gameover-new" class="btn btn-primary">Play Another Round</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./ui/app.js"></script>
+</body>
+</html>
