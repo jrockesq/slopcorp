@@ -23,6 +23,7 @@
         </div>
 
         <div class="topbar-controls">
+          <button id="btn-room-pill" class="btn btn-room hidden" title="Room Lobby &amp; Invite Link">ROOM: ----</button>
           <button id="btn-ipo" class="btn btn-ipo hidden" title="Declare End Game (IPO)">DECLARE IPO</button>
           <button id="btn-speed" class="btn btn-ghost" title="Toggle Bot Turn Speed">Speed: Normal</button>
           <button id="btn-mute" class="btn btn-ghost" title="Toggle Sound Effects">SFX: ON</button>
@@ -87,11 +88,23 @@
         </div>
 
         <div class="panel log-panel">
-          <div class="panel-header">
+          <div class="panel-header log-header">
             <span>LIVE TERMINAL WIRE</span>
-            <span class="mono muted">M&amp;A FEED</span>
+            <div class="wire-tabs" role="tablist">
+              <button id="tab-feed" class="wire-tab active" role="tab" aria-selected="true">M&amp;A FEED</button>
+              <button id="tab-chat" class="wire-tab" role="tab" aria-selected="false">
+                DEAL CHAT<span id="chat-unread-badge" class="chat-badge hidden">0</span>
+              </button>
+            </div>
           </div>
           <div id="ticker-log" class="ticker-log"></div>
+          <div id="chat-view" class="chat-view hidden">
+            <div id="chat-messages" class="chat-messages"></div>
+            <form id="chat-form" class="chat-form" autocomplete="off">
+              <input id="chat-input" type="text" maxlength="240" placeholder="Pitch the deal room..." />
+              <button type="submit" class="btn btn-xs btn-primary">Send</button>
+            </form>
+          </div>
         </div>
       </aside>
     </main>
@@ -199,29 +212,91 @@
       <div class="modal-header">
         <div>
           <div class="modal-kicker">TERM SHEET SETUP</div>
-          <h2 class="modal-title">Configure New Round</h2>
+          <h2 class="modal-title">Configure Round</h2>
         </div>
         <button id="btn-close-new-game" class="btn btn-xs btn-ghost">&times;</button>
       </div>
-      <div class="new-game-body">
-        <div class="form-row">
-          <label for="ng-player-name">Your Founder Name</label>
-          <input id="ng-player-name" type="text" maxlength="16" value="You (VC)" />
-        </div>
-        <div class="form-row">
-          <label for="ng-player-count">Total Players (2–6)</label>
-          <select id="ng-player-count">
-            <option value="2">2 Players (1v1)</option>
-            <option value="3">3 Players</option>
-            <option value="4" selected>4 Players (Standard)</option>
-            <option value="5">5 Players (+Advisory Bonus)</option>
-            <option value="6">6 Players (+Advisory Bonus)</option>
-          </select>
-        </div>
-        <div id="ng-bots-list" class="bots-config-list"></div>
+
+      <div class="mode-tabs" role="tablist">
+        <button id="mode-tab-solo" class="mode-tab active" role="tab">Solo vs. Bots</button>
+        <button id="mode-tab-mp" class="mode-tab" role="tab">Multiplayer Room</button>
       </div>
-      <div class="modal-footer">
-        <button id="btn-start-round" class="btn btn-primary">Launch Round</button>
+
+      <!-- Solo vs Bots Pane -->
+      <div id="pane-solo">
+        <div class="new-game-body">
+          <div class="form-row">
+            <label for="ng-player-name">Your Founder Name</label>
+            <input id="ng-player-name" type="text" maxlength="16" value="You (VC)" />
+          </div>
+          <div class="form-row">
+            <label for="ng-player-count">Total Players (2–6)</label>
+            <select id="ng-player-count">
+              <option value="2">2 Players (1v1)</option>
+              <option value="3">3 Players</option>
+              <option value="4" selected>4 Players (Standard)</option>
+              <option value="5">5 Players (+Advisory Bonus)</option>
+              <option value="6">6 Players (+Advisory Bonus)</option>
+            </select>
+          </div>
+          <div id="ng-bots-list" class="bots-config-list"></div>
+        </div>
+        <div class="modal-footer">
+          <button id="btn-start-round" class="btn btn-primary">Launch Solo Round</button>
+        </div>
+      </div>
+
+      <!-- Multiplayer Room Pane -->
+      <div id="pane-mp" class="hidden">
+        <div id="mp-status" class="mp-status hidden"></div>
+
+        <!-- Entry: Create or Join -->
+        <div id="mp-entry" class="new-game-body">
+          <div class="form-row">
+            <label for="mp-player-name">Your Display Name</label>
+            <input id="mp-player-name" type="text" maxlength="16" placeholder="e.g., Jon" />
+          </div>
+
+          <div class="mp-entry-actions">
+            <button id="btn-mp-create" class="btn btn-primary">Create New Room</button>
+          </div>
+
+          <div class="mp-divider"><span>OR JOIN WITH CODE</span></div>
+
+          <div class="mp-join-row">
+            <input id="mp-join-code" class="mono mp-code-input" type="text" maxlength="4" placeholder="SLOP" />
+            <button id="btn-mp-join" class="btn btn-accent">Join Room</button>
+          </div>
+        </div>
+
+        <!-- Lobby: Connected Room -->
+        <div id="mp-lobby" class="mp-lobby hidden">
+          <div class="mp-room-banner">
+            <div>
+              <div class="mono muted" style="font-size:10px;">ROOM CODE</div>
+              <div id="mp-lobby-code" class="mono mp-lobby-code">----</div>
+            </div>
+            <button id="btn-mp-copy-link" class="btn btn-xs btn-ghost">Copy Invite Link</button>
+          </div>
+
+          <div id="mp-seats-list" class="mp-seats-list"></div>
+
+          <div id="mp-host-controls" class="mp-host-controls hidden">
+            <div class="mp-add-bot-row">
+              <select id="mp-bot-archetype">
+                <option value="Bot_Speculator">Bot_Speculator (Seed)</option>
+                <option value="Bot_Shark" selected>Bot_Shark (M&amp;A)</option>
+                <option value="Bot_Monopolist">Bot_Monopolist (Moat)</option>
+              </select>
+              <button id="btn-mp-add-bot" class="btn btn-xs btn-ghost">+ Add Bot</button>
+            </div>
+          </div>
+
+          <div class="modal-footer mp-lobby-footer">
+            <button id="btn-mp-leave" class="btn btn-ghost">Leave Room</button>
+            <button id="btn-mp-start" class="btn btn-primary hidden">Launch Round</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -238,6 +313,7 @@
       <div id="gameover-standings" class="gameover-standings"></div>
       <div id="gameover-payouts" class="gameover-payouts"></div>
       <div class="modal-footer">
+        <button id="btn-gameover-rematch" class="btn btn-accent hidden">Back to Lobby (Rematch)</button>
         <button id="btn-gameover-new" class="btn btn-primary">Play Another Round</button>
       </div>
     </div>

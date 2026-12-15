@@ -1,7 +1,6 @@
 /**
  * SLOPCORP Browser UI Controller
- * Renders the 12x9 compute grid, Market & Cap Table matrix, hover-to-preview rack,
- * one-screen merger drawer, Pitch Deck modal, and animated bot turn loop.
+ * Supports both Solo vs. Bots (local pure engine) and Real-Time Multiplayer (Cloudflare Durable Objects).
  */
 
 import {
@@ -37,8 +36,17 @@ import {
 import { executeBotStep } from '../engine/bots.js';
 import { sound } from './audio.js';
 
-const HUMAN_INDEX = 0;
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const SOLO_BOT_QUIPS = [
+  'Our burn rate is a feature, not a bug.',
+  'Wait until you see our Series C deck.',
+  'Calling Congress now to demand compute licensing.',
+  '100% gross margin if you ignore inference costs.',
+  'We pivoted to agents 4 minutes ago.',
+  'Acqui-hire or bust.',
+];
 
+let mode = 'solo'; // 'solo' | 'mp'
 let gameState = null;
 let hoveredTile = null;
 let mobileSelectedTile = null;
@@ -48,8 +56,26 @@ let bannerTimer = null;
 let fastMode = false;
 let pitchSlideIdx = 0;
 
+// Wire / Chat state
+let activeWireTab = 'feed'; // 'feed' | 'chat'
+let chatMessages = [];
+let unreadChatCount = 0;
+
 // Merger stepper state
 let mergerAlloc = { sell: 0, trade: 0, hold: 0 };
+
+// Multiplayer client state
+const mp = {
+  ws: null,
+  roomCode: null,
+  playerId: null,
+  hostId: null,
+  status: 'DISCONNECTED', // 'DISCONNECTED' | 'CONNECTING' | 'LOBBY' | 'PLAYING'
+  seats: [],
+  reconnectTimer: null,
+  reconnectAttempts: 0,
+  intentionalClose: false,
+};
 
 // DOM references
 const el = {
@@ -66,6 +92,14 @@ const el = {
   actionHint: document.getElementById('action-hint'),
   btnEndTurn: document.getElementById('btn-end-turn'),
   tickerLog: document.getElementById('ticker-log'),
+  tabFeed: document.getElementById('tab-feed'),
+  tabChat: document.getElementById('tab-chat'),
+  chatUnreadBadge: document.getElementById('chat-unread-badge'),
+  chatView: document.getElementById('chat-view'),
+  chatMessages: document.getElementById('chat-messages'),
+  chatForm: document.getElementById('chat-form'),
+  chatInput: document.getElementById('chat-input'),
+  btnRoomPill: document.getElementById('btn-room-pill'),
   btnIpo: document.getElementById('btn-ipo'),
   btnSpeed: document.getElementById('btn-speed'),
   btnMute: document.getElementById('btn-mute'),
@@ -108,14 +142,34 @@ const el = {
   btnPitchNext: document.getElementById('btn-pitch-next'),
   modalNewGame: document.getElementById('modal-new-game'),
   btnCloseNewGame: document.getElementById('btn-close-new-game'),
+  modeTabSolo: document.getElementById('mode-tab-solo'),
+  modeTabMp: document.getElementById('mode-tab-mp'),
+  paneSolo: document.getElementById('pane-solo'),
+  paneMp: document.getElementById('pane-mp'),
   ngPlayerName: document.getElementById('ng-player-name'),
   ngPlayerCount: document.getElementById('ng-player-count'),
   ngBotsList: document.getElementById('ng-bots-list'),
   btnStartRound: document.getElementById('btn-start-round'),
+  mpStatus: document.getElementById('mp-status'),
+  mpEntry: document.getElementById('mp-entry'),
+  mpPlayerName: document.getElementById('mp-player-name'),
+  btnMpCreate: document.getElementById('btn-mp-create'),
+  mpJoinCode: document.getElementById('mp-join-code'),
+  btnMpJoin: document.getElementById('btn-mp-join'),
+  mpLobby: document.getElementById('mp-lobby'),
+  mpLobbyCode: document.getElementById('mp-lobby-code'),
+  btnMpCopyLink: document.getElementById('btn-mp-copy-link'),
+  mpSeatsList: document.getElementById('mp-seats-list'),
+  mpHostControls: document.getElementById('mp-host-controls'),
+  mpBotArchetype: document.getElementById('mp-bot-archetype'),
+  btnMpAddBot: document.getElementById('btn-mp-add-bot'),
+  btnMpLeave: document.getElementById('btn-mp-leave'),
+  btnMpStart: document.getElementById('btn-mp-start'),
   modalGameOver: document.getElementById('modal-gameover'),
   gameoverTitle: document.getElementById('gameover-title'),
   gameoverStandings: document.getElementById('gameover-standings'),
   gameoverPayouts: document.getElementById('gameover-payouts'),
+  btnGameOverRematch: document.getElementById('btn-gameover-rematch'),
   btnGameOverNew: document.getElementById('btn-gameover-new'),
 };
 
@@ -125,6 +179,44 @@ function isCoarsePointer() {
 
 function formatMoney(n) {
   return `$${Number(n).toLocaleString()}`;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function getMyPlayerIndex() {
+  if (!gameState) return 0;
+  if (mode === 'solo') return 0;
+  const idx = gameState.players.findIndex((p) => p.id === mp.playerId);
+  return idx >= 0 ? idx : 0;
+}
+
+function generateRoomCode() {
+  let code = '';
+  for (let i = 0; i < 4; i++) {
+    code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+function getWsUrl(code) {
+  if (window.location.hostname.endsWith('.pages.dev')) {
+    return `wss://slopcorp.jonreed.workers.dev/api/room/${code}`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/api/room/${code}`;
+}
+
+function getInviteUrl(code) {
+  if (window.location.hostname.endsWith('.pages.dev')) {
+    return `https://slopcorp.pages.dev/?room=${code}`;
+  }
+  return `${window.location.origin}/?room=${code}`;
 }
 
 function getPreviewBadgeInfo(tid) {
@@ -152,9 +244,8 @@ function showCaptureBanner(headline) {
   }, 9000);
 }
 
-function processEngineEvents() {
-  const events = gameState.lastEvents || [];
-  for (const ev of events) {
+function processEvents(events) {
+  for (const ev of events || []) {
     if (ev.type === 'PLACE_SEED' || ev.type === 'GROW_COMPANY') {
       lastPlacedTile = ev.tileId;
       sound.place();
@@ -175,18 +266,21 @@ function processEngineEvents() {
       sound.victory();
     }
   }
-  clearEvents(gameState);
 }
 
 function isHumanTurnWaiting() {
   if (!gameState || gameState.phase === PHASES.GAME_OVER) return false;
+  const myIdx = getMyPlayerIndex();
   if (gameState.phase === PHASES.RESOLVE_MERGER_STOCK) {
-    return gameState.merger?.shareholderQueue[0] === HUMAN_INDEX;
+    return gameState.merger?.shareholderQueue[0] === myIdx;
   }
-  return gameState.activePlayerIndex === HUMAN_INDEX;
+  return gameState.activePlayerIndex === myIdx;
 }
 
+/* ---------------- Solo Mode Engine Loop ---------------- */
+
 function scheduleBotIfNeeded() {
+  if (mode !== 'solo') return;
   if (botTimer) {
     clearTimeout(botTimer);
     botTimer = null;
@@ -197,15 +291,19 @@ function scheduleBotIfNeeded() {
   const delay = fastMode ? 210 : 650;
   botTimer = setTimeout(() => {
     botTimer = null;
-    if (!gameState || gameState.phase === PHASES.GAME_OVER) return;
+    if (mode !== 'solo' || !gameState || gameState.phase === PHASES.GAME_OVER) return;
     executeBotStep(gameState);
-    processEngineEvents();
+    const events = [...(gameState.lastEvents || [])];
+    clearEvents(gameState);
+    processEvents(events);
     render();
     scheduleBotIfNeeded();
   }, delay);
 }
 
-function startNewGame(playersConfig) {
+function startSoloGame(playersConfig) {
+  disconnectMultiplayer();
+  mode = 'solo';
   if (botTimer) {
     clearTimeout(botTimer);
     botTimer = null;
@@ -213,11 +311,275 @@ function startNewGame(playersConfig) {
   hoveredTile = null;
   mobileSelectedTile = null;
   lastPlacedTile = null;
+  chatMessages = [
+    {
+      id: 'sys-solo',
+      senderName: 'DEAL ROOM',
+      senderColor: '#38BDF8',
+      text: 'Solo terminal live. Bots are listening on the wire.',
+      timestamp: Date.now(),
+    },
+  ];
+  unreadChatCount = 0;
   el.captureBanner.classList.add('hidden');
   gameState = createGame({ players: playersConfig });
   clearEvents(gameState);
   render();
   scheduleBotIfNeeded();
+}
+
+/* ---------------- Multiplayer WebSocket Client ---------------- */
+
+function setMpStatus(text, isError = false) {
+  if (!text) {
+    el.mpStatus.classList.add('hidden');
+    el.mpStatus.textContent = '';
+    return;
+  }
+  el.mpStatus.textContent = text;
+  el.mpStatus.classList.remove('hidden');
+  el.mpStatus.classList.toggle('error', isError);
+}
+
+function disconnectMultiplayer() {
+  mp.intentionalClose = true;
+  if (mp.reconnectTimer) {
+    clearTimeout(mp.reconnectTimer);
+    mp.reconnectTimer = null;
+  }
+  if (mp.ws) {
+    try {
+      mp.ws.close(1000, 'Left room');
+    } catch {
+      // ignore
+    }
+    mp.ws = null;
+  }
+  mp.roomCode = null;
+  mp.playerId = null;
+  mp.hostId = null;
+  mp.status = 'DISCONNECTED';
+  mp.seats = [];
+  setMpStatus('');
+  updateUrlRoomParam(null);
+}
+
+function updateUrlRoomParam(code) {
+  try {
+    const url = new URL(window.location.href);
+    if (code) url.searchParams.set('room', code);
+    else url.searchParams.delete('room');
+    window.history.replaceState({}, '', url.toString());
+  } catch {
+    // ignore
+  }
+}
+
+function connectToRoom(code, displayName) {
+  const cleanCode = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+  if (cleanCode.length !== 4) {
+    setMpStatus('Enter a valid 4-character room code.', true);
+    return;
+  }
+
+  const cleanName = (displayName || '').trim().slice(0, 16) || 'Founder';
+  try {
+    localStorage.setItem('slopcorp_name', cleanName);
+  } catch {
+    // ignore
+  }
+
+  if (mp.ws) {
+    mp.intentionalClose = true;
+    try {
+      mp.ws.close();
+    } catch {
+      // ignore
+    }
+    mp.ws = null;
+  }
+
+  mp.intentionalClose = false;
+  mp.roomCode = cleanCode;
+  mp.status = 'CONNECTING';
+  try {
+    mp.playerId = localStorage.getItem(`slopcorp_pid_${cleanCode}`) || null;
+  } catch {
+    mp.playerId = null;
+  }
+
+  setMpStatus(`Connecting to room ${cleanCode}...`);
+  const ws = new WebSocket(getWsUrl(cleanCode));
+  mp.ws = ws;
+
+  ws.addEventListener('open', () => {
+    mp.reconnectAttempts = 0;
+    setMpStatus('');
+    ws.send(
+      JSON.stringify({
+        type: 'JOIN',
+        playerId: mp.playerId,
+        name: cleanName,
+      })
+    );
+  });
+
+  ws.addEventListener('message', (event) => {
+    let msg;
+    try {
+      msg = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'WELCOME') {
+      mode = 'mp';
+      if (botTimer) {
+        clearTimeout(botTimer);
+        botTimer = null;
+      }
+      mp.playerId = msg.playerId;
+      mp.roomCode = msg.roomCode;
+      try {
+        localStorage.setItem(`slopcorp_pid_${msg.roomCode}`, msg.playerId);
+      } catch {
+        // ignore
+      }
+      updateUrlRoomParam(msg.roomCode);
+      return;
+    }
+
+    if (msg.type === 'STATE') {
+      mode = 'mp';
+      mp.roomCode = msg.roomCode;
+      mp.hostId = msg.hostId;
+      mp.status = msg.status;
+      mp.seats = msg.seats || [];
+      fastMode = msg.speed === 'fast';
+
+      if (msg.status === 'PLAYING' && msg.gameState) {
+        gameState = msg.gameState;
+        processEvents(msg.events || []);
+        if (!el.modalNewGame.classList.contains('hidden')) {
+          el.modalNewGame.classList.add('hidden');
+        }
+      } else if (msg.status === 'LOBBY') {
+        el.modalGameOver.classList.add('hidden');
+        if (el.modalNewGame.classList.contains('hidden')) {
+          openNewGameModal('mp');
+        }
+      }
+
+      render();
+      return;
+    }
+
+    if (msg.type === 'CHAT_HISTORY') {
+      chatMessages = msg.messages || [];
+      renderChat();
+      return;
+    }
+
+    if (msg.type === 'CHAT') {
+      if (msg.message) {
+        chatMessages.push(msg.message);
+        if (chatMessages.length > 50) chatMessages = chatMessages.slice(-50);
+        if (activeWireTab !== 'chat') {
+          unreadChatCount++;
+        }
+        if (msg.message.senderId !== mp.playerId) {
+          sound.chat();
+        }
+        renderChat();
+      }
+      return;
+    }
+
+    if (msg.type === 'ERROR') {
+      sound.error();
+      setMpStatus(msg.message || 'Server error', true);
+    }
+  });
+
+  ws.addEventListener('close', () => {
+    if (mp.ws !== ws) return;
+    mp.ws = null;
+    if (mp.intentionalClose) return;
+
+    mp.status = 'CONNECTING';
+    const delay = Math.min(8000, 800 * Math.pow(1.6, mp.reconnectAttempts));
+    mp.reconnectAttempts++;
+    setMpStatus(`Connection lost. Reconnecting to ${cleanCode}...`, true);
+    mp.reconnectTimer = setTimeout(() => {
+      connectToRoom(cleanCode, cleanName);
+    }, delay);
+  });
+}
+
+function sendMp(payload) {
+  if (mp.ws && mp.ws.readyState === WebSocket.OPEN) {
+    mp.ws.send(JSON.stringify(payload));
+  } else {
+    sound.error();
+    setMpStatus('Not connected to room server.', true);
+  }
+}
+
+/* ---------------- Unified Action Dispatcher ---------------- */
+
+function dispatchAction(action, payload = {}) {
+  if (mode === 'mp') {
+    sendMp({ type: 'ACTION', action, ...payload });
+    return;
+  }
+
+  const myIdx = getMyPlayerIndex();
+  try {
+    switch (action) {
+      case 'PLACE_TILE':
+        placeTile(gameState, myIdx, payload.tileId);
+        break;
+      case 'DISCARD_DEAD':
+        discardDeadTile(gameState, myIdx, payload.tileId);
+        sound.click();
+        break;
+      case 'SKIP_TILE':
+        skipTilePlacement(gameState, myIdx);
+        sound.click();
+        break;
+      case 'CHOOSE_FOUNDER':
+        chooseFounder(gameState, myIdx, payload.companyId);
+        break;
+      case 'CHOOSE_MERGER_SURVIVOR':
+        chooseMergerSurvivor(gameState, myIdx, payload.companyId);
+        break;
+      case 'CHOOSE_NEXT_DEFUNCT':
+        chooseNextDefunct(gameState, myIdx, payload.companyId);
+        break;
+      case 'RESOLVE_MERGER_STOCK':
+        resolveMergerStock(gameState, myIdx, payload.allocation);
+        break;
+      case 'BUY_STOCK':
+        buyStock(gameState, myIdx, payload.companyId, payload.qty ?? 1);
+        break;
+      case 'END_TURN':
+        endTurn(gameState, myIdx);
+        sound.click();
+        break;
+      case 'DECLARE_END_GAME':
+        declareEndGame(gameState, myIdx);
+        break;
+    }
+
+    const events = [...(gameState.lastEvents || [])];
+    clearEvents(gameState);
+    processEvents(events);
+    render();
+    scheduleBotIfNeeded();
+  } catch (err) {
+    sound.error();
+    console.warn(err.message);
+  }
 }
 
 /* ---------------- Render Functions ---------------- */
@@ -226,7 +588,13 @@ function renderTopbar() {
   el.btnMute.textContent = sound.isMuted() ? 'SFX: OFF' : 'SFX: ON';
   el.btnSpeed.textContent = fastMode ? 'Speed: Fast' : 'Speed: Normal';
 
-  // Player strip
+  if (mode === 'mp' && mp.roomCode) {
+    el.btnRoomPill.textContent = `ROOM: ${mp.roomCode}`;
+    el.btnRoomPill.classList.remove('hidden');
+  } else {
+    el.btnRoomPill.classList.add('hidden');
+  }
+
   el.playerStrip.innerHTML = gameState.players
     .map((p, idx) => {
       const active =
@@ -234,8 +602,12 @@ function renderTopbar() {
           ? gameState.merger?.shareholderQueue[0] === idx
           : gameState.activePlayerIndex === idx;
       const nw = getPlayerNetWorth(gameState, idx);
+      const seat = mode === 'mp' ? mp.seats.find((s) => s.id === p.id) : null;
+      const dotColor = seat?.color || null;
+      const isOffline = seat && !seat.connected;
       return `
-        <div class="player-chip ${active ? 'active' : ''}">
+        <div class="player-chip ${active ? 'active' : ''} ${isOffline ? 'offline' : ''}">
+          ${dotColor ? `<span class="seat-dot" style="background:${dotColor}"></span>` : ''}
           <span class="player-chip-name">${escapeHtml(p.name)}</span>
           <span class="player-chip-cash">${formatMoney(p.cash)}</span>
           <span class="player-chip-nw">NW ${formatMoney(nw)}</span>
@@ -253,10 +625,13 @@ function renderTopbar() {
 
 function renderStatusBar() {
   el.turnBadge.textContent = `TURN ${gameState.turnNumber}`;
-  el.deckCounter.textContent = `DECK: ${gameState.drawPile.length}`;
+  const deckCount = gameState.drawPileCount ?? gameState.drawPile.length;
+  el.deckCounter.textContent = `DECK: ${deckCount}`;
 
+  const myIdx = getMyPlayerIndex();
   const activePlayer = gameState.players[gameState.activePlayerIndex];
   let prompt = '';
+
   if (gameState.phase === PHASES.GAME_OVER) {
     prompt = 'IPO complete — bubble popped.';
   } else if (gameState.phase === PHASES.RESOLVE_MERGER_STOCK) {
@@ -264,11 +639,13 @@ function renderStatusBar() {
     const qPlayer = gameState.players[qIdx];
     const defName = COMPANY_MAP[gameState.merger.currentDefunct.companyId].name;
     prompt =
-      qIdx === HUMAN_INDEX
+      qIdx === myIdx
         ? `Resolve your ${defName} shares in the merger drawer.`
         : `${qPlayer.name} is resolving ${defName} shares...`;
   } else if (activePlayer.isBot) {
     prompt = `${activePlayer.name} (${BOT_ARCHETYPES[activePlayer.archetype]?.label || 'AI'}) is operating...`;
+  } else if (gameState.activePlayerIndex !== myIdx) {
+    prompt = `Waiting for ${activePlayer.name}...`;
   } else if (gameState.phase === PHASES.PLACE_TILE) {
     prompt = 'Your turn: Place 1 compute node tile onto the grid.';
   } else if (gameState.phase === PHASES.CHOOSE_FOUNDER) {
@@ -286,7 +663,8 @@ function renderStatusBar() {
 }
 
 function renderBoard() {
-  const humanHandSet = new Set(gameState.players[HUMAN_INDEX]?.hand || []);
+  const myIdx = getMyPlayerIndex();
+  const myHandSet = new Set(gameState.players[myIdx]?.hand || []);
   const activePreview = hoveredTile || mobileSelectedTile;
   const previewInfo =
     activePreview && !gameState.board[activePreview] ? getPreviewBadgeInfo(activePreview) : null;
@@ -297,9 +675,9 @@ function renderBoard() {
       const id = tileId(c, r);
       const occupant = gameState.board[id];
       const isPreview = activePreview === id;
-      const inHand = humanHandSet.has(id);
+      const inHand = myHandSet.has(id);
 
-      let classes = ['board-cell'];
+      const classes = ['board-cell'];
       let style = '';
       let inner = `<span>${id}</span>`;
 
@@ -320,9 +698,7 @@ function renderBoard() {
         classes.push('in-hand-marker');
       }
 
-      if (id === lastPlacedTile) {
-        classes.push('last-placed');
-      }
+      if (id === lastPlacedTile) classes.push('last-placed');
 
       if (isPreview && previewInfo) {
         classes.push('preview-target');
@@ -341,12 +717,13 @@ function renderBoard() {
 }
 
 function renderHandRack() {
-  const human = gameState.players[HUMAN_INDEX];
+  const myIdx = getMyPlayerIndex();
+  const me = gameState.players[myIdx];
   const canAct =
-    gameState.activePlayerIndex === HUMAN_INDEX && gameState.phase === PHASES.PLACE_TILE;
+    gameState.activePlayerIndex === myIdx && gameState.phase === PHASES.PLACE_TILE;
   const activePreview = hoveredTile || mobileSelectedTile;
 
-  if (activePreview && human.hand.includes(activePreview)) {
+  if (activePreview && me.hand.includes(activePreview)) {
     const info = getPreviewBadgeInfo(activePreview);
     el.previewReadout.textContent =
       mobileSelectedTile === activePreview && isCoarsePointer()
@@ -358,7 +735,7 @@ function renderHandRack() {
       : 'Waiting for current phase to finish...';
   }
 
-  el.handRack.innerHTML = human.hand
+  el.handRack.innerHTML = me.hand
     .map((tid) => {
       const info = getPreviewBadgeInfo(tid);
       const isSelected = mobileSelectedTile === tid;
@@ -380,20 +757,24 @@ function renderHandRack() {
     })
     .join('');
 
-  const mustSkip = canAct && !hasAnyActionableTile(gameState, HUMAN_INDEX);
+  const mustSkip = canAct && !hasAnyActionableTile(gameState, myIdx);
   el.btnSkipTile.classList.toggle('hidden', !mustSkip);
 }
 
 function renderMarketMatrix() {
+  const myIdx = getMyPlayerIndex();
   const canBuyPhase =
-    gameState.activePlayerIndex === HUMAN_INDEX && gameState.phase === PHASES.BUY_STOCK;
+    gameState.activePlayerIndex === myIdx && gameState.phase === PHASES.BUY_STOCK;
   const remainingBuys = MAX_BUYS_PER_TURN - gameState.sharesBoughtThisTurn;
-  const humanCash = gameState.players[HUMAN_INDEX].cash;
+  const myCash = gameState.players[myIdx].cash;
 
   el.buyCounter.textContent = `BUY: ${gameState.sharesBoughtThisTurn} / ${MAX_BUYS_PER_TURN}`;
 
   const playerHeaders = gameState.players
-    .map((p, idx) => `<th title="${escapeHtml(p.name)}">${idx === 0 ? 'YOU' : `B${idx}`}</th>`)
+    .map((p, idx) => {
+      const label = idx === myIdx ? 'YOU' : p.name.slice(0, 3).toUpperCase();
+      return `<th title="${escapeHtml(p.name)}">${escapeHtml(label)}</th>`;
+    })
     .join('');
 
   const rowsHtml = COMPANIES.map((comp) => {
@@ -414,7 +795,7 @@ function renderMarketMatrix() {
       cs.active &&
       remainingBuys > 0 &&
       cs.bankShares > 0 &&
-      humanCash >= price;
+      myCash >= price;
 
     return `
       <tr class="${cs.active ? '' : 'row-inactive'}">
@@ -464,10 +845,10 @@ function renderMarketMatrix() {
       remainingBuys > 0
         ? `Click +Buy (${remainingBuys} left) or End Turn.`
         : 'Max 3 shares bought — End Turn to draw.';
-  } else if (gameState.activePlayerIndex === HUMAN_INDEX) {
+  } else if (gameState.activePlayerIndex === myIdx) {
     el.actionHint.textContent = 'Complete tile action to unlock stock buying.';
   } else {
-    el.actionHint.textContent = 'Bots are taking their turn...';
+    el.actionHint.textContent = `${gameState.players[gameState.activePlayerIndex].name} is acting...`;
   }
 }
 
@@ -484,12 +865,89 @@ function renderLog() {
     .join('');
 }
 
-function renderModals() {
-  const humanTurn = gameState.activePlayerIndex === HUMAN_INDEX;
+function renderChat() {
+  el.tabFeed.classList.toggle('active', activeWireTab === 'feed');
+  el.tabChat.classList.toggle('active', activeWireTab === 'chat');
+  el.tickerLog.classList.toggle('hidden', activeWireTab !== 'feed');
+  el.chatView.classList.toggle('hidden', activeWireTab !== 'chat');
 
-  // 1. Company Picker Modal (Founding / Survivor Tie / Next Defunct Tie)
+  if (unreadChatCount > 0 && activeWireTab !== 'chat') {
+    el.chatUnreadBadge.textContent = unreadChatCount > 9 ? '9+' : String(unreadChatCount);
+    el.chatUnreadBadge.classList.remove('hidden');
+  } else {
+    el.chatUnreadBadge.classList.add('hidden');
+  }
+
+  el.chatMessages.innerHTML = chatMessages
+    .map((m) => {
+      const time = new Date(m.timestamp || Date.now()).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      return `
+        <div class="chat-msg">
+          <span class="chat-time">${time}</span>
+          <span class="chat-sender" style="color:${m.senderColor || '#38BDF8'}">${escapeHtml(m.senderName)}:</span>
+          <span class="chat-text">${escapeHtml(m.text)}</span>
+        </div>
+      `;
+    })
+    .join('');
+
+  el.chatMessages.scrollTop = el.chatMessages.scrollHeight;
+}
+
+function renderLobby() {
+  if (mode !== 'mp' || !mp.roomCode) {
+    el.mpEntry.classList.remove('hidden');
+    el.mpLobby.classList.add('hidden');
+    return;
+  }
+
+  el.mpEntry.classList.add('hidden');
+  el.mpLobby.classList.remove('hidden');
+  el.mpLobbyCode.textContent = mp.roomCode;
+
+  const isHost = mp.playerId === mp.hostId;
+  el.mpSeatsList.innerHTML = mp.seats
+    .map((s) => {
+      const isMe = s.id === mp.playerId;
+      const isRowHost = s.id === mp.hostId;
+      return `
+        <div class="mp-seat-row">
+          <div class="mp-seat-left">
+            <span class="online-dot ${s.connected ? 'online' : ''}"></span>
+            <span class="seat-dot" style="background:${s.color}"></span>
+            <span class="mp-seat-name">${escapeHtml(s.name)}</span>
+            ${isMe ? '<span class="pill-mini">YOU</span>' : ''}
+            ${isRowHost ? '<span class="pill-mini gold">HOST</span>' : ''}
+            ${s.isBot ? `<span class="pill-mini">${BOT_ARCHETYPES[s.archetype]?.label || 'BOT'}</span>` : ''}
+          </div>
+          ${
+            isHost && s.isBot && mp.status === 'LOBBY'
+              ? `<button class="btn btn-xs btn-ghost" data-remove-bot="${s.id}">&times;</button>`
+              : ''
+          }
+        </div>
+      `;
+    })
+    .join('');
+
+  const canAddBot = isHost && mp.status === 'LOBBY' && mp.seats.length < 6;
+  el.mpHostControls.classList.toggle('hidden', !canAddBot);
+
+  const canStart = isHost && mp.status === 'LOBBY' && mp.seats.length >= 2;
+  el.btnMpStart.classList.toggle('hidden', !(isHost && mp.status === 'LOBBY'));
+  el.btnMpStart.disabled = !canStart;
+}
+
+function renderModals() {
+  const myIdx = getMyPlayerIndex();
+  const myTurn = gameState.activePlayerIndex === myIdx;
+
+  // 1. Company Picker Modal
   if (
-    humanTurn &&
+    myTurn &&
     (gameState.phase === PHASES.CHOOSE_FOUNDER ||
       gameState.phase === PHASES.CHOOSE_MERGER_SURVIVOR ||
       gameState.phase === PHASES.CHOOSE_NEXT_DEFUNCT)
@@ -543,14 +1001,13 @@ function renderModals() {
   // 2. One-Screen Merger Drawer
   if (
     gameState.phase === PHASES.RESOLVE_MERGER_STOCK &&
-    gameState.merger?.shareholderQueue[0] === HUMAN_INDEX
+    gameState.merger?.shareholderQueue[0] === myIdx
   ) {
     const m = gameState.merger;
     const defunctComp = COMPANY_MAP[m.currentDefunct.companyId];
     const survivorComp = COMPANY_MAP[m.survivorId];
-    const owned = gameState.players[HUMAN_INDEX].shares[defunctComp.id] || 0;
+    const owned = gameState.players[myIdx].shares[defunctComp.id] || 0;
 
-    // Reset default allocation if out of sync with current owned count
     if (mergerAlloc.sell + mergerAlloc.trade + mergerAlloc.hold !== owned) {
       mergerAlloc = { sell: owned, trade: 0, hold: 0 };
     }
@@ -614,6 +1071,10 @@ function renderModals() {
       )
       .join('');
 
+    const isMpHost = mode === 'mp' && mp.playerId === mp.hostId;
+    el.btnGameOverRematch.classList.toggle('hidden', !isMpHost);
+    el.btnGameOverNew.textContent = mode === 'mp' ? 'Room Menu' : 'Play Another Round';
+
     el.modalGameOver.classList.remove('hidden');
   } else {
     el.modalGameOver.classList.add('hidden');
@@ -634,7 +1095,8 @@ function updateMergerStepperDisplay() {
 function adjustMergerAlloc(action, delta) {
   const m = gameState.merger;
   if (!m?.currentDefunct) return;
-  const owned = gameState.players[HUMAN_INDEX].shares[m.currentDefunct.companyId] || 0;
+  const myIdx = getMyPlayerIndex();
+  const owned = gameState.players[myIdx].shares[m.currentDefunct.companyId] || 0;
   const bankSurvivor = gameState.companies[m.survivorId].bankShares;
 
   let { sell, trade } = mergerAlloc;
@@ -690,22 +1152,38 @@ function renderBotsConfigRows() {
   el.ngBotsList.innerHTML = rows.join('');
 }
 
+function switchNewGameTab(tab) {
+  const isMp = tab === 'mp';
+  el.modeTabSolo.classList.toggle('active', !isMp);
+  el.modeTabMp.classList.toggle('active', isMp);
+  el.paneSolo.classList.toggle('hidden', isMp);
+  el.paneMp.classList.toggle('hidden', !isMp);
+  if (isMp) renderLobby();
+}
+
+function openNewGameModal(tab = null) {
+  renderBotsConfigRows();
+  try {
+    const savedName = localStorage.getItem('slopcorp_name');
+    if (savedName && !el.mpPlayerName.value) el.mpPlayerName.value = savedName;
+  } catch {
+    // ignore
+  }
+  switchNewGameTab(tab || (mode === 'mp' ? 'mp' : 'solo'));
+  el.modalNewGame.classList.remove('hidden');
+}
+
 function render() {
+  if (!gameState) return;
   renderTopbar();
   renderStatusBar();
   renderBoard();
   renderHandRack();
   renderMarketMatrix();
   renderLog();
+  renderChat();
+  renderLobby();
   renderModals();
-}
-
-function escapeHtml(str) {
-  return String(str)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
 }
 
 /* ---------------- Event Listeners ---------------- */
@@ -734,7 +1212,6 @@ el.handRack.addEventListener('click', (e) => {
   if (!btn || btn.disabled) return;
   const tid = btn.dataset.handTile;
 
-  // Touch tap-once-to-preview, tap-twice-to-place
   if (isCoarsePointer() && mobileSelectedTile !== tid) {
     mobileSelectedTile = tid;
     hoveredTile = tid;
@@ -747,90 +1224,30 @@ el.handRack.addEventListener('click', (e) => {
   mobileSelectedTile = null;
   hoveredTile = null;
   const cls = classifyTile(gameState, tid);
-  try {
-    if (cls.type === 'DEAD') {
-      discardDeadTile(gameState, HUMAN_INDEX, tid);
-      sound.click();
-    } else {
-      placeTile(gameState, HUMAN_INDEX, tid);
-    }
-    processEngineEvents();
-    render();
-    scheduleBotIfNeeded();
-  } catch (err) {
-    sound.error();
-    console.warn(err.message);
-  }
+  dispatchAction(cls.type === 'DEAD' ? 'DISCARD_DEAD' : 'PLACE_TILE', { tileId: tid });
 });
 
-el.btnSkipTile.addEventListener('click', () => {
-  try {
-    skipTilePlacement(gameState, HUMAN_INDEX);
-    sound.click();
-    processEngineEvents();
-    render();
-  } catch (err) {
-    sound.error();
-    console.warn(err.message);
-  }
-});
+el.btnSkipTile.addEventListener('click', () => dispatchAction('SKIP_TILE'));
 
 el.marketMatrix.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-buy-company]');
   if (!btn || btn.disabled) return;
-  const cid = btn.dataset.buyCompany;
-  try {
-    buyStock(gameState, HUMAN_INDEX, cid, 1);
-    processEngineEvents();
-    render();
-  } catch (err) {
-    sound.error();
-    console.warn(err.message);
-  }
+  dispatchAction('BUY_STOCK', { companyId: btn.dataset.buyCompany, qty: 1 });
 });
 
-el.btnEndTurn.addEventListener('click', () => {
-  try {
-    endTurn(gameState, HUMAN_INDEX);
-    sound.click();
-    processEngineEvents();
-    render();
-    scheduleBotIfNeeded();
-  } catch (err) {
-    sound.error();
-    console.warn(err.message);
-  }
-});
-
-el.btnIpo.addEventListener('click', () => {
-  try {
-    declareEndGame(gameState, HUMAN_INDEX);
-    processEngineEvents();
-    render();
-  } catch (err) {
-    sound.error();
-    console.warn(err.message);
-  }
-});
+el.btnEndTurn.addEventListener('click', () => dispatchAction('END_TURN'));
+el.btnIpo.addEventListener('click', () => dispatchAction('DECLARE_END_GAME'));
 
 el.pickerOptions.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-pick-company]');
   if (!btn) return;
   const cid = btn.dataset.pickCompany;
-  try {
-    if (gameState.phase === PHASES.CHOOSE_FOUNDER) {
-      chooseFounder(gameState, HUMAN_INDEX, cid);
-    } else if (gameState.phase === PHASES.CHOOSE_MERGER_SURVIVOR) {
-      chooseMergerSurvivor(gameState, HUMAN_INDEX, cid);
-    } else if (gameState.phase === PHASES.CHOOSE_NEXT_DEFUNCT) {
-      chooseNextDefunct(gameState, HUMAN_INDEX, cid);
-    }
-    processEngineEvents();
-    render();
-    scheduleBotIfNeeded();
-  } catch (err) {
-    sound.error();
-    console.warn(err.message);
+  if (gameState.phase === PHASES.CHOOSE_FOUNDER) {
+    dispatchAction('CHOOSE_FOUNDER', { companyId: cid });
+  } else if (gameState.phase === PHASES.CHOOSE_MERGER_SURVIVOR) {
+    dispatchAction('CHOOSE_MERGER_SURVIVOR', { companyId: cid });
+  } else if (gameState.phase === PHASES.CHOOSE_NEXT_DEFUNCT) {
+    dispatchAction('CHOOSE_NEXT_DEFUNCT', { companyId: cid });
   }
 });
 
@@ -843,7 +1260,7 @@ el.modalMerger.addEventListener('click', (e) => {
 });
 
 el.presetSellAll.addEventListener('click', () => {
-  const owned = gameState.players[HUMAN_INDEX].shares[gameState.merger.currentDefunct.companyId] || 0;
+  const owned = gameState.players[getMyPlayerIndex()].shares[gameState.merger.currentDefunct.companyId] || 0;
   mergerAlloc = { sell: owned, trade: 0, hold: 0 };
   sound.click();
   updateMergerStepperDisplay();
@@ -851,7 +1268,7 @@ el.presetSellAll.addEventListener('click', () => {
 
 el.presetMaxTrade.addEventListener('click', () => {
   const m = gameState.merger;
-  const owned = gameState.players[HUMAN_INDEX].shares[m.currentDefunct.companyId] || 0;
+  const owned = gameState.players[getMyPlayerIndex()].shares[m.currentDefunct.companyId] || 0;
   const bank = gameState.companies[m.survivorId].bankShares;
   const trade = Math.min(owned - (owned % 2), bank * 2);
   mergerAlloc = { trade, sell: owned - trade, hold: 0 };
@@ -860,22 +1277,73 @@ el.presetMaxTrade.addEventListener('click', () => {
 });
 
 el.presetHoldAll.addEventListener('click', () => {
-  const owned = gameState.players[HUMAN_INDEX].shares[gameState.merger.currentDefunct.companyId] || 0;
+  const owned = gameState.players[getMyPlayerIndex()].shares[gameState.merger.currentDefunct.companyId] || 0;
   mergerAlloc = { sell: 0, trade: 0, hold: owned };
   sound.click();
   updateMergerStepperDisplay();
 });
 
 el.btnConfirmMerger.addEventListener('click', () => {
-  try {
-    resolveMergerStock(gameState, HUMAN_INDEX, mergerAlloc);
-    mergerAlloc = { sell: 0, trade: 0, hold: 0 };
-    processEngineEvents();
-    render();
-    scheduleBotIfNeeded();
-  } catch (err) {
-    sound.error();
-    console.warn(err.message);
+  const alloc = { ...mergerAlloc };
+  mergerAlloc = { sell: 0, trade: 0, hold: 0 };
+  dispatchAction('RESOLVE_MERGER_STOCK', { allocation: alloc });
+});
+
+// Wire Tabs & Deal Chat
+el.tabFeed.addEventListener('click', () => {
+  activeWireTab = 'feed';
+  sound.click();
+  renderChat();
+});
+
+el.tabChat.addEventListener('click', () => {
+  activeWireTab = 'chat';
+  unreadChatCount = 0;
+  sound.click();
+  renderChat();
+  el.chatInput.focus();
+});
+
+el.chatForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = el.chatInput.value.trim().slice(0, 240);
+  if (!text) return;
+  el.chatInput.value = '';
+
+  if (mode === 'mp') {
+    sendMp({ type: 'CHAT', text });
+    return;
+  }
+
+  // Solo mode local chat echo + occasional satirical bot quip
+  const myName = gameState.players[0]?.name || 'You';
+  chatMessages.push({
+    id: `local-${Date.now()}`,
+    senderName: myName,
+    senderColor: '#38BDF8',
+    text,
+    timestamp: Date.now(),
+  });
+  sound.click();
+  renderChat();
+
+  const bots = gameState.players.filter((p) => p.isBot);
+  if (bots.length > 0 && Math.random() < 0.75) {
+    const bot = bots[Math.floor(Math.random() * bots.length)];
+    const quip = SOLO_BOT_QUIPS[Math.floor(Math.random() * SOLO_BOT_QUIPS.length)];
+    setTimeout(() => {
+      if (mode !== 'solo') return;
+      chatMessages.push({
+        id: `bot-${Date.now()}`,
+        senderName: bot.name,
+        senderColor: '#F472B6',
+        text: quip,
+        timestamp: Date.now(),
+      });
+      if (activeWireTab !== 'chat') unreadChatCount++;
+      sound.chat();
+      renderChat();
+    }, 850);
   }
 });
 
@@ -883,6 +1351,9 @@ el.btnConfirmMerger.addEventListener('click', () => {
 el.btnSpeed.addEventListener('click', () => {
   fastMode = !fastMode;
   sound.click();
+  if (mode === 'mp' && mp.playerId === mp.hostId) {
+    sendMp({ type: 'SET_SPEED', speed: fastMode ? 'fast' : 'normal' });
+  }
   renderTopbar();
 });
 
@@ -890,6 +1361,11 @@ el.btnMute.addEventListener('click', () => {
   sound.toggleMute();
   if (!sound.isMuted()) sound.click();
   renderTopbar();
+});
+
+el.btnRoomPill.addEventListener('click', () => {
+  sound.click();
+  openNewGameModal('mp');
 });
 
 el.btnCloseBanner.addEventListener('click', () => {
@@ -934,15 +1410,24 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') el.btnPitchSkip.click();
 });
 
-// New Game Modal
+// New Game & Multiplayer Lobby Modal
 el.btnNewGame.addEventListener('click', () => {
   sound.click();
-  renderBotsConfigRows();
-  el.modalNewGame.classList.remove('hidden');
+  openNewGameModal();
 });
 
 el.btnCloseNewGame.addEventListener('click', () => {
   el.modalNewGame.classList.add('hidden');
+});
+
+el.modeTabSolo.addEventListener('click', () => {
+  sound.click();
+  switchNewGameTab('solo');
+});
+
+el.modeTabMp.addEventListener('click', () => {
+  sound.click();
+  switchNewGameTab('mp');
 });
 
 el.ngPlayerCount.addEventListener('change', renderBotsConfigRows);
@@ -962,19 +1447,102 @@ el.btnStartRound.addEventListener('click', () => {
   });
   sound.found();
   el.modalNewGame.classList.add('hidden');
-  startNewGame(players);
+  startSoloGame(players);
+});
+
+el.btnMpCreate.addEventListener('click', () => {
+  sound.click();
+  const code = generateRoomCode();
+  connectToRoom(code, el.mpPlayerName.value);
+});
+
+el.btnMpJoin.addEventListener('click', () => {
+  sound.click();
+  connectToRoom(el.mpJoinCode.value, el.mpPlayerName.value);
+});
+
+el.mpJoinCode.addEventListener('input', () => {
+  el.mpJoinCode.value = el.mpJoinCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+});
+
+el.btnMpCopyLink.addEventListener('click', async () => {
+  if (!mp.roomCode) return;
+  const link = getInviteUrl(mp.roomCode);
+  try {
+    await navigator.clipboard.writeText(link);
+    el.btnMpCopyLink.textContent = 'Copied!';
+    setTimeout(() => {
+      el.btnMpCopyLink.textContent = 'Copy Invite Link';
+    }, 1800);
+  } catch {
+    setMpStatus(`Share link: ${link}`);
+  }
+  sound.click();
+});
+
+el.btnMpAddBot.addEventListener('click', () => {
+  sound.click();
+  sendMp({ type: 'ADD_BOT', archetype: el.mpBotArchetype.value });
+});
+
+el.mpSeatsList.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-remove-bot]');
+  if (!btn) return;
+  sound.click();
+  sendMp({ type: 'REMOVE_BOT', botId: btn.dataset.removeBot });
+});
+
+el.btnMpLeave.addEventListener('click', () => {
+  sound.click();
+  disconnectMultiplayer();
+  renderLobby();
+  renderTopbar();
+});
+
+el.btnMpStart.addEventListener('click', () => {
+  sound.found();
+  sendMp({ type: 'START_GAME' });
+});
+
+el.btnGameOverRematch.addEventListener('click', () => {
+  sound.click();
+  sendMp({ type: 'REMATCH' });
 });
 
 el.btnGameOverNew.addEventListener('click', () => {
   el.modalGameOver.classList.add('hidden');
-  renderBotsConfigRows();
-  el.modalNewGame.classList.remove('hidden');
+  openNewGameModal();
 });
 
-// Initialize default 4-player game (1 Human + 3 Distinct Bot Archetypes)
-startNewGame([
+/* ---------------- Boot ---------------- */
+
+startSoloGame([
   { id: 'p1', name: 'You (VC)', isBot: false },
   { id: 'p2', name: 'Speculator_AI', isBot: true, archetype: 'Bot_Speculator' },
   { id: 'p3', name: 'Shark_AI', isBot: true, archetype: 'Bot_Shark' },
   { id: 'p4', name: 'Monopolist_AI', isBot: true, archetype: 'Bot_Monopolist' },
 ]);
+
+// Auto-detect ?room=XXXX in URL
+(function checkUrlRoom() {
+  const params = new URLSearchParams(window.location.search);
+  const urlRoom = (params.get('room') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (urlRoom.length === 4) {
+    let savedPid = null;
+    let savedName = '';
+    try {
+      savedPid = localStorage.getItem(`slopcorp_pid_${urlRoom}`);
+      savedName = localStorage.getItem('slopcorp_name') || '';
+    } catch {
+      // ignore
+    }
+    if (savedName) el.mpPlayerName.value = savedName;
+    el.mpJoinCode.value = urlRoom;
+
+    if (savedPid) {
+      connectToRoom(urlRoom, savedName || 'Founder');
+    } else {
+      openNewGameModal('mp');
+    }
+  }
+})();

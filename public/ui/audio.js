@@ -113,6 +113,10 @@ class SoundEngine {
       this._tone({ freq: f, duration: 0.18, type: 'triangle', gain: 0.08, delay: idx * 0.09 });
     });
   }
+
+  chat() {
+    this._tone({ freq: 987.77, endFreq: 1174.66, duration: 0.075, type: 'sine', gain: 0.05 });
+  }
 }
 
 export const sound = new SoundEngine();
